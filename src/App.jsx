@@ -302,6 +302,32 @@ export default function App() {
     setSaving(false);
   }
 
+  async function deleteCandidate(candidate) {
+    const election = elections.find(item => item.id === candidate.election_id);
+    const hasVotes = ballotRows.some(row => row.candidate_id === candidate.id);
+    const hasParticipation = participationRows.some(row => row.election_id === candidate.election_id);
+    if (resultsError || dataLoading) {
+      setActionNotice('Suppression impossible : vérifiez d’abord que les données des votes sont correctement chargées.');
+      return;
+    }
+    if (election?.status === 'open' || hasVotes || hasParticipation) {
+      setActionNotice('Suppression refusée : le scrutin est ouvert ou des votes ont déjà été enregistrés pour cette élection.');
+      return;
+    }
+    const confirmed = window.confirm('Supprimer définitivement le candidat « ' + candidate.full_name + ' » ? Cette action est irréversible.');
+    if (!confirmed) return;
+    setSaving(true);
+    setActionNotice('');
+    const { error } = await supabase.from('candidates').delete().eq('id', candidate.id);
+    if (error) setActionNotice('Erreur : ' + error.message);
+    else {
+      setActionNotice('Candidat supprimé.');
+      if (editingCandidateId === candidate.id) setEditingCandidateId('');
+      await loadAdminData();
+    }
+    setSaving(false);
+  }
+
   function exportResultsCsv() {
     if (resultsError) {
       setActionNotice('Export impossible : les résultats ne sont pas chargés correctement.');
@@ -637,14 +663,18 @@ export default function App() {
                 const election = elections.find(e => e.id === c.election_id);
                 const hasVotes = ballotRows.some(row => row.candidate_id === c.id);
                 const editLocked = election?.status === 'open' || hasVotes;
+                const deleteLocked = editLocked || !!resultsError || dataLoading ||
+                  participationRows.some(row => row.election_id === c.election_id);
                 return <article className="record-card" key={c.id}>
                   <div className="record-top"><strong>{c.full_name}</strong><span className="candidate-position">{positions.find(p => p.id === c.position_id)?.title || 'Poste'}</span></div>
                   {c.bio && <p>{c.bio}</p>}
                   <small>{election?.title || 'Élection'}</small>
                   <div className="record-actions">
                     <button className="secondary-action" type="button" disabled={editLocked} onClick={() => editingCandidateId === c.id ? setEditingCandidateId('') : startEditCandidate(c)}>{editingCandidateId === c.id ? 'Annuler' : 'Modifier'}</button>
+                    <button className="secondary-action" type="button" disabled={deleteLocked || saving} onClick={() => deleteCandidate(c)}>Supprimer</button>
                   </div>
                   {editLocked && <p className="muted">Modification verrouillée pendant un scrutin ouvert ou après l’enregistrement d’un vote.</p>}
+                  {deleteLocked && <p className="muted">Suppression verrouillée si le scrutin est ouvert, si des votes/participations existent ou si les résultats ne sont pas disponibles.</p>}
                   {editingCandidateId === c.id && <form className="management-form edit-election-form" onSubmit={event => saveCandidateEdits(event, c)}>
                     <h3>Modifier le candidat</h3>
                     <label>Nom complet *</label>
