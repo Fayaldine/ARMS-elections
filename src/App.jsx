@@ -45,6 +45,8 @@ export default function App() {
   const [editElectionForm, setEditElectionForm] = useState(emptyElection);
   const [editingPositionId, setEditingPositionId] = useState('');
   const [editPositionForm, setEditPositionForm] = useState({ title: '', seats: 1 });
+  const [editingCandidateId, setEditingCandidateId] = useState('');
+  const [editCandidateForm, setEditCandidateForm] = useState({ full_name: '', bio: '', photo_url: '' });
   const [voterElections, setVoterElections] = useState([]);
   const [voterPositions, setVoterPositions] = useState([]);
   const [voterCandidates, setVoterCandidates] = useState([]);
@@ -258,6 +260,45 @@ export default function App() {
     });
     if (error) setActionNotice('Erreur : ' + error.message);
     else { setCandidateForm(emptyCandidate); setActionNotice('Candidat ajouté.'); await loadAdminData(); }
+    setSaving(false);
+  }
+
+  function startEditCandidate(candidate) {
+    setEditingCandidateId(candidate.id);
+    setEditCandidateForm({
+      full_name: candidate.full_name || '',
+      bio: candidate.bio || '',
+      photo_url: candidate.photo_url || ''
+    });
+    setActionNotice('');
+  }
+
+  async function saveCandidateEdits(event, candidate) {
+    event.preventDefault();
+    const election = elections.find(item => item.id === candidate.election_id);
+    const hasVotes = ballotRows.some(row => row.candidate_id === candidate.id);
+    if (election?.status === 'open' || hasVotes) {
+      setActionNotice('Erreur : ce candidat ne peut plus être modifié pendant un scrutin ouvert ou après enregistrement de votes.');
+      return;
+    }
+    if (!editCandidateForm.full_name.trim()) {
+      setActionNotice('Erreur : le nom complet du candidat est obligatoire.');
+      return;
+    }
+    setSaving(true);
+    setActionNotice('');
+    const { error } = await supabase.from('candidates').update({
+      full_name: editCandidateForm.full_name.trim(),
+      bio: editCandidateForm.bio.trim() || null,
+      photo_url: editCandidateForm.photo_url.trim() || null
+    }).eq('id', candidate.id);
+    if (error) setActionNotice('Erreur : ' + error.message);
+    else {
+      setActionNotice('Candidat mis à jour.');
+      setEditingCandidateId('');
+      setEditCandidateForm({ full_name: '', bio: '', photo_url: '' });
+      await loadAdminData();
+    }
     setSaving(false);
   }
 
@@ -592,7 +633,30 @@ export default function App() {
               <button className="primary-button" disabled={saving || !filteredPositions.length}>{saving ? 'Enregistrement…' : 'Ajouter le candidat'} <Plus size={16} /></button>
             </form>
             <div className="management-list"><h3>Candidats enregistrés</h3>{!candidates.length && <p className="empty-state">Aucun candidat enregistré.</p>}
-              {candidates.map(c => <article className="record-card" key={c.id}><div className="record-top"><strong>{c.full_name}</strong><span className="candidate-position">{positions.find(p => p.id === c.position_id)?.title || 'Poste'}</span></div>{c.bio && <p>{c.bio}</p>}<small>{elections.find(e => e.id === c.election_id)?.title || 'Élection'}</small></article>)}
+              {candidates.map(c => {
+                const election = elections.find(e => e.id === c.election_id);
+                const hasVotes = ballotRows.some(row => row.candidate_id === c.id);
+                const editLocked = election?.status === 'open' || hasVotes;
+                return <article className="record-card" key={c.id}>
+                  <div className="record-top"><strong>{c.full_name}</strong><span className="candidate-position">{positions.find(p => p.id === c.position_id)?.title || 'Poste'}</span></div>
+                  {c.bio && <p>{c.bio}</p>}
+                  <small>{election?.title || 'Élection'}</small>
+                  <div className="record-actions">
+                    <button className="secondary-action" type="button" disabled={editLocked} onClick={() => editingCandidateId === c.id ? setEditingCandidateId('') : startEditCandidate(c)}>{editingCandidateId === c.id ? 'Annuler' : 'Modifier'}</button>
+                  </div>
+                  {editLocked && <p className="muted">Modification verrouillée pendant un scrutin ouvert ou après l’enregistrement d’un vote.</p>}
+                  {editingCandidateId === c.id && <form className="management-form edit-election-form" onSubmit={event => saveCandidateEdits(event, c)}>
+                    <h3>Modifier le candidat</h3>
+                    <label>Nom complet *</label>
+                    <input value={editCandidateForm.full_name} onChange={event => setEditCandidateForm({...editCandidateForm, full_name: event.target.value})} required />
+                    <label>Présentation</label>
+                    <textarea rows="3" value={editCandidateForm.bio} onChange={event => setEditCandidateForm({...editCandidateForm, bio: event.target.value})} />
+                    <label>Lien de la photo</label>
+                    <input type="url" value={editCandidateForm.photo_url} onChange={event => setEditCandidateForm({...editCandidateForm, photo_url: event.target.value})} placeholder="https://..." />
+                    <button className="primary-button" type="submit" disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer les modifications'}</button>
+                  </form>}
+                </article>;
+              })}
             </div>
           </div>}
         </section>
