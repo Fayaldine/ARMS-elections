@@ -233,6 +233,17 @@ export default function App() {
 
   async function createPosition(event) {
     event.preventDefault();
+    const targetElection = elections.find(item => item.id === positionForm.election_id);
+    const electionHasVotes = ballotRows.some(row => row.election_id === positionForm.election_id) ||
+      participationRows.some(row => row.election_id === positionForm.election_id);
+    if (!targetElection || targetElection.status === 'open' || electionHasVotes) {
+      setActionNotice('Impossible d’ajouter un poste : le scrutin est ouvert ou des votes ont déjà été enregistrés.');
+      return;
+    }
+    if (!positionForm.title.trim() || !Number.isInteger(Number(positionForm.seats)) || Number(positionForm.seats) < 1 || Number(positionForm.seats) > 20) {
+      setActionNotice('Vérifiez l’intitulé du poste et le nombre de sièges (de 1 à 20).');
+      return;
+    }
     setSaving(true); setActionNotice('');
     const { error } = await supabase.from('positions').insert({
       election_id: positionForm.election_id,
@@ -253,9 +264,14 @@ export default function App() {
 
   async function savePositionEdits(event, position) {
     event.preventDefault();
-    const hasVotes = ballotRows.some(row => row.position_id === position.id);
+    const hasVotes = ballotRows.some(row => row.election_id === position.election_id) ||
+      participationRows.some(row => row.election_id === position.election_id);
     const election = elections.find(item => item.id === position.election_id);
-    const seatsLocked = hasVotes || election?.status === 'open';
+    if (election?.status === 'open' || hasVotes) {
+      setActionNotice('Modification impossible : le scrutin est ouvert ou des votes ont déjà été enregistrés.');
+      return;
+    }
+    const seatsLocked = false;
     if (!editPositionForm.title.trim()) {
       setActionNotice('Erreur : l’intitulé du poste est obligatoire.');
       return;
@@ -282,6 +298,17 @@ export default function App() {
 
   async function createCandidate(event) {
     event.preventDefault();
+    const targetElection = elections.find(item => item.id === candidateForm.election_id);
+    const electionHasVotes = ballotRows.some(row => row.election_id === candidateForm.election_id) ||
+      participationRows.some(row => row.election_id === candidateForm.election_id);
+    if (!targetElection || targetElection.status === 'open' || electionHasVotes) {
+      setActionNotice('Impossible d’ajouter un candidat : le scrutin est ouvert ou des votes ont déjà été enregistrés.');
+      return;
+    }
+    if (!candidateForm.full_name.trim() || !candidateForm.position_id) {
+      setActionNotice('Le nom du candidat et le poste sont obligatoires.');
+      return;
+    }
     setSaving(true); setActionNotice('');
     const { error } = await supabase.from('candidates').insert({
       election_id: candidateForm.election_id,
