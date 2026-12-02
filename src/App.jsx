@@ -33,6 +33,16 @@ export default function App() {
   const [positionForm, setPositionForm] = useState(emptyPosition);
   const [candidateForm, setCandidateForm] = useState(emptyCandidate);
   const [saving, setSaving] = useState(false);
+  const [voterElections, setVoterElections] = useState([]);
+  const [voterPositions, setVoterPositions] = useState([]);
+  const [voterCandidates, setVoterCandidates] = useState([]);
+  const [selectedElectionId, setSelectedElectionId] = useState('');
+  const [voteSelections, setVoteSelections] = useState({});
+  const [voterLoading, setVoterLoading] = useState(false);
+  const [voterError, setVoterError] = useState('');
+  const [voteBusy, setVoteBusy] = useState(false);
+  const [voteNotice, setVoteNotice] = useState('');
+  const [locallyVoted, setLocallyVoted] = useState([]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -80,6 +90,53 @@ export default function App() {
   useEffect(() => {
     if (session && isAdmin) loadAdminData();
   }, [session, isAdmin]);
+
+  async function loadVoterData() {
+    if (!supabase) return;
+    setVoterLoading(true);
+    setVoterError('');
+    const { data: openElections, error: electionError } = await supabase
+      .from('elections')
+      .select('id,title,description,status,starts_at,ends_at,results_published')
+      .eq('status', 'open')
+      .order('starts_at', { ascending: true });
+    if (electionError) {
+      setVoterError(electionError.message);
+      setVoterLoading(false);
+      return;
+    }
+    const now = Date.now();
+    const available = (openElections || []).filter(e =>
+      (!e.starts_at || new Date(e.starts_at).getTime() <= now) &&
+      (!e.ends_at || new Date(e.ends_at).getTime() > now)
+    );
+    setVoterElections(available);
+    if (!available.some(e => e.id === selectedElectionId)) {
+      setSelectedElectionId(available[0]?.id || '');
+      setVoteSelections({});
+    }
+    if (!available.length) {
+      setVoterPositions([]);
+      setVoterCandidates([]);
+      setVoterLoading(false);
+      return;
+    }
+    const ids = available.map(e => e.id);
+    const [p, c] = await Promise.all([
+      supabase.from('positions').select('id,election_id,title,seats,sort_order').in('election_id', ids).order('sort_order', { ascending: true }),
+      supabase.from('candidates').select('id,election_id,position_id,full_name,bio,photo_url').in('election_id', ids).order('full_name', { ascending: true })
+    ]);
+    if (p.error || c.error) setVoterError((p.error || c.error).message);
+    else {
+      setVoterPositions(p.data || []);
+      setVoterCandidates(c.data || []);
+    }
+    setVoterLoading(false);
+  }
+
+  useEffect(() => {
+    if (session && !isAdmin && !adminLoading) loadVoterData();
+  }, [session, isAdmin, adminLoading]);
 
   async function signIn(event) {
     event.preventDefault();
@@ -151,6 +208,39 @@ export default function App() {
     const { error } = await supabase.from('elections').update({ status }).eq('id', election.id);
     if (error) setActionNotice('Erreur : ' + error.message);
     else { setActionNotice('Statut du scrutin mis à jour.'); await loadAdminData(); }
+  }
+
+  async function submitVote(event) {
+    event.preventDefault();
+    const election = voterElections.find(e => e.id === selectedElectionId);
+    if (!election) return;
+    const electionPositions = voterPositions.filter(p => p.election_id === election.id);
+    if (!electionPositions.length || electionPositions.some(p => !voteSelections[p.id])) {
+      setVoteNotice('Veuillez sélectionner un candidat pour chaque poste avant de confirmer.');
+      return;
+    }
+    const selections = electionPositions.map(p => ({
+      position_id: p.id,
+      candidate_id: voteSelections[p.id]
+    }));
+    const confirmed = window.confirm('Confirmez-vous votre vote ? Après validation, vous ne pourrez plus voter une deuxième fois pour cette élection.');
+    if (!confirmed) return;
+    setVoteBusy(true);
+    setVoteNotice('');
+    const { data, error } = await supabase.rpc('submit_arms_vote', {
+      p_election_id: election.id,
+      p_selections: selections
+    });
+    if (error) {
+      setVoteNotice(error.message || 'Le vote n’a pas pu être enregistré.');
+    } else if (data?.success) {
+      setVoteNotice(data.message || 'Votre vote a été enregistré.');
+      setLocallyVoted(previous => [...previous, election.id]);
+      setVoteSelections({});
+    } else {
+      setVoteNotice('Le serveur n’a pas confirmé l’enregistrement du vote. Contactez le bureau de l’association avant de réessayer.');
+    }
+    setVoteBusy(false);
   }
 
   const filteredPositions = positions.filter(p => p.election_id === candidateForm.election_id);
@@ -271,6 +361,66 @@ export default function App() {
               {candidates.map(c => <article className="record-card" key={c.id}><div className="record-top"><strong>{c.full_name}</strong><span className="candidate-position">{positions.find(p => p.id === c.position_id)?.title || 'Poste'}</span></div>{c.bio && <p>{c.bio}</p>}<small>{elections.find(e => e.id === c.election_id)?.title || 'Élection'}</small></article>)}
             </div>
           </div>}
+        </section>
+      )}
+
+
+      {session && !isAdmin && !adminLoading && (
+        <section className="voter-panel">
+          <div className="voter-heading">
+            <span className="card-kicker">ESPACE ÉLECTEUR</span>
+            <h2><Vote size={24} /> Participer aux élections</h2>
+            <p>Choisissez une élection ouverte, consultez les candidatures et exprimez votre voix.</p>
+          </div>
+          {voterLoading && <div className="info-box">Chargement des élections ouvertes…</div>}
+          {voterError && <div className="action-message error"><AlertCircle size={16} />Impossible de charger les élections : {voterError}</div>}
+          {!voterLoading && !voterError && voterElections.length === 0 && (
+            <div className="empty-state">Aucune élection n’est ouverte actuellement. Revenez consulter cette page lorsque le bureau de l’ARMS aura lancé un scrutin.</div>
+          )}
+          {voterElections.length > 0 && (
+            <>
+              <label htmlFor="v-election">Élection ouverte</label>
+              <select id="v-election" value={selectedElectionId} onChange={e => { setSelectedElectionId(e.target.value); setVoteSelections({}); setVoteNotice(''); }}>
+                {voterElections.map(e => <option key={e.id} value={e.id}>{e.title}</option>)}
+              </select>
+              {(() => {
+                const election = voterElections.find(e => e.id === selectedElectionId);
+                const electionPositions = voterPositions.filter(p => p.election_id === selectedElectionId);
+                const alreadyVoted = locallyVoted.includes(selectedElectionId);
+                if (!election) return null;
+                if (alreadyVoted) return <div className="action-message"><CheckCircle2 size={17} />Votre vote a été confirmé sur cet appareil. Le serveur empêche également toute deuxième participation avec ce compte.</div>;
+                return (
+                  <form className="ballot-form" onSubmit={submitVote}>
+                    {election.description && <p className="ballot-description">{election.description}</p>}
+                    <div className="ballot-dates">Fin du scrutin : {formatDate(election.ends_at)}</div>
+                    {!electionPositions.length && <div className="empty-state">Les postes de cette élection ne sont pas encore configurés.</div>}
+                    {electionPositions.map(position => {
+                      const options = voterCandidates.filter(c => c.position_id === position.id && c.election_id === selectedElectionId);
+                      return (
+                        <fieldset className="position-vote" key={position.id}>
+                          <legend>{position.title}</legend>
+                          <p className="position-hint">Sélectionnez un candidat pour ce poste.</p>
+                          {!options.length && <p className="empty-state">Aucun candidat n’est enregistré pour ce poste.</p>}
+                          <div className="candidate-options">
+                            {options.map(candidate => (
+                              <label className={'candidate-option ' + (voteSelections[position.id] === candidate.id ? 'selected' : '')} key={candidate.id}>
+                                <input type="radio" name={'position-' + position.id} value={candidate.id} checked={voteSelections[position.id] === candidate.id} onChange={() => setVoteSelections(previous => ({...previous, [position.id]: candidate.id}))} />
+                                {candidate.photo_url ? <img src={candidate.photo_url} alt="" /> : <span className="candidate-avatar"><UserRound size={22} /></span>}
+                                <span className="candidate-details"><strong>{candidate.full_name}</strong>{candidate.bio && <small>{candidate.bio}</small>}</span>
+                              </label>
+                            ))}
+                          </div>
+                        </fieldset>
+                      );
+                    })}
+                    {voteNotice && <div className="action-message">{voteNotice}</div>}
+                    <p className="vote-warning"><LockKeyhole size={15} /> Après confirmation, votre vote ne pourra pas être modifié et vous ne pourrez pas voter une deuxième fois pour cette élection.</p>
+                    <button className="primary-button" type="submit" disabled={voteBusy || !electionPositions.length || electionPositions.some(p => !voterCandidates.some(c => c.position_id === p.id && c.election_id === selectedElectionId))}>{voteBusy ? 'Enregistrement du vote…' : 'Confirmer mon vote'} <ArrowRight size={17} /></button>
+                  </form>
+                );
+              })()}
+            </>
+          )}
         </section>
       )}
 
