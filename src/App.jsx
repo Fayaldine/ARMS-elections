@@ -444,7 +444,7 @@ export default function App() {
       setActionNotice('Export impossible : les résultats ne sont pas chargés correctement.');
       return;
     }
-    const rows = [['Élection', 'Poste', 'Candidat', 'Voix', 'Pourcentage', 'Total des voix du poste', 'Nombre de votants']];
+    const rows = [['Élection', 'Poste', 'Candidat', 'Voix', 'Pourcentage des votants', 'Total des sélections du poste', 'Nombre de votants']];
     elections.forEach(election => {
       const totalVoters = participationRows.filter(row => row.election_id === election.id).length;
       positions.filter(position => position.election_id === election.id).forEach(position => {
@@ -452,7 +452,7 @@ export default function App() {
         const totalVotes = positionBallots.length;
         candidates.filter(candidate => candidate.position_id === position.id && candidate.election_id === election.id).forEach(candidate => {
           const votes = positionBallots.filter(ballot => ballot.candidate_id === candidate.id).length;
-          const percentage = totalVotes ? ((votes / totalVotes) * 100).toFixed(1).replace('.', ',') : '0,0';
+          const percentage = totalVoters ? ((votes / totalVoters) * 100).toFixed(1).replace('.', ',') : '0,0';
           rows.push([election.title, position.title, candidate.full_name, votes, percentage + '%', totalVotes, totalVoters]);
         });
       });
@@ -786,9 +786,9 @@ export default function App() {
                     {positionCandidates.length === 0 && <p className="empty-state">Aucun candidat.</p>}
                     {positionCandidates.map(candidate => {
                       const votes = positionBallots.filter(row => row.candidate_id === candidate.id).length;
-                      const percentage = totalVotes ? Math.round((votes / totalVotes) * 100) : 0;
+                      const percentage = totalVoters ? Math.round((votes / totalVoters) * 100) : 0;
                       return <div className="result-candidate" key={candidate.id}>
-                        <div className="result-candidate-line"><span>{candidate.full_name}</span><strong>{votes} voix · {percentage}%</strong></div>
+                        <div className="result-candidate-line"><span>{candidate.full_name}</span><strong>{votes} voix · {percentage}% des votants</strong></div>
                         <div className="result-track"><span style={{width: percentage + '%'}} /></div>
                       </div>;
                     })}
@@ -956,7 +956,7 @@ export default function App() {
                     <div className="result-position-head"><strong>{position.title}</strong><span>{totalVotes} voix</span></div>
                     {(position.candidates || []).map(candidate => {
                       const votes = Number(candidate.votes || 0);
-                      const percentage = totalVotes ? Math.round((votes / totalVotes) * 100) : 0;
+                      const percentage = Number(election.total_voters || 0) ? Math.round((votes / Number(election.total_voters || 0)) * 100) : 0;
                       return (
                         <div className="result-candidate" key={candidate.id}>
                           <div className="result-candidate-line"><span>{candidate.full_name}</span><strong>{votes} voix · {percentage}%</strong></div>
