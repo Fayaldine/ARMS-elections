@@ -57,6 +57,9 @@ export default function App() {
   const [voteBusy, setVoteBusy] = useState(false);
   const [voteNotice, setVoteNotice] = useState('');
   const [locallyVoted, setLocallyVoted] = useState([]);
+  const [publishedResults, setPublishedResults] = useState([]);
+  const [publishedResultsLoading, setPublishedResultsLoading] = useState(false);
+  const [publishedResultsError, setPublishedResultsError] = useState('');
 
   useEffect(() => {
     if (!supabase) return;
@@ -162,6 +165,26 @@ export default function App() {
   useEffect(() => {
     if (session && !isAdmin && !adminLoading) loadVoterData();
   }, [session, isAdmin, adminLoading]);
+
+  async function loadPublishedResults() {
+    if (!supabase) return;
+    setPublishedResultsLoading(true);
+    setPublishedResultsError('');
+    const { data, error } = await supabase.rpc('get_arms_published_results');
+    if (error) {
+      setPublishedResultsError(error.message);
+      setPublishedResults([]);
+    } else {
+      setPublishedResults(Array.isArray(data) ? data : []);
+    }
+    setPublishedResultsLoading(false);
+  }
+
+  useEffect(() => {
+    if (session && !isAdmin && !adminLoading) loadPublishedResults();
+    else setPublishedResults([]);
+  }, [session, isAdmin, adminLoading]);
+
 
   async function signIn(event) {
     event.preventDefault();
@@ -813,6 +836,54 @@ export default function App() {
               })()}
             </>
           )}
+        </section>
+      )}
+
+      {session && !isAdmin && !adminLoading && (
+        <section className="voter-panel published-results-panel">
+          <div className="voter-heading">
+            <span className="card-kicker">RÉSULTATS OFFICIELS</span>
+            <h2><Vote size={24} /> Résultats publiés</h2>
+            <p>Les résultats sont accessibles après la clôture du scrutin et leur publication par l’administrateur.</p>
+          </div>
+          <div className="record-actions">
+            <button className="secondary-action" type="button" onClick={loadPublishedResults} disabled={publishedResultsLoading}>
+              {publishedResultsLoading ? 'Actualisation…' : 'Actualiser les résultats'}
+            </button>
+          </div>
+          {publishedResultsLoading && <div className="info-box">Chargement des résultats publiés…</div>}
+          {publishedResultsError && <div className="action-message error"><AlertCircle size={16} />Impossible de charger les résultats publiés : {publishedResultsError}</div>}
+          {!publishedResultsLoading && !publishedResultsError && publishedResults.length === 0 && (
+            <div className="empty-state">Aucun résultat n’a encore été publié. Revenez consulter cette rubrique après la clôture d’une élection.</div>
+          )}
+          {!publishedResultsLoading && !publishedResultsError && publishedResults.map(election => (
+            <article className="results-election" key={election.id}>
+              <div className="results-election-head">
+                <div><strong>{election.title}</strong><small>Scrutin clôturé · Résultats officiels</small></div>
+                <span className="results-total">{election.total_voters || 0} votant(s)</span>
+              </div>
+              {election.description && <p>{election.description}</p>}
+              {(election.positions || []).map(position => {
+                const totalVotes = (position.candidates || []).reduce((sum, candidate) => sum + Number(candidate.votes || 0), 0);
+                return (
+                  <div className="result-position" key={position.id}>
+                    <div className="result-position-head"><strong>{position.title}</strong><span>{totalVotes} voix</span></div>
+                    {(position.candidates || []).map(candidate => {
+                      const votes = Number(candidate.votes || 0);
+                      const percentage = totalVotes ? Math.round((votes / totalVotes) * 100) : 0;
+                      return (
+                        <div className="result-candidate" key={candidate.id}>
+                          <div className="result-candidate-line"><span>{candidate.full_name}</span><strong>{votes} voix · {percentage}%</strong></div>
+                          <div className="result-track"><span style={{width: percentage + '%'}} /></div>
+                        </div>
+                      );
+                    })}
+                    {!(position.candidates || []).length && <p className="empty-state">Aucun candidat pour ce poste.</p>}
+                  </div>
+                );
+              })}
+            </article>
+          ))}
         </section>
       )}
 
