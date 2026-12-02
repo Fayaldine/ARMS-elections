@@ -445,6 +445,10 @@ export default function App() {
 
   async function toggleResultsPublication(election) {
     const nextValue = !election.results_published;
+    if (nextValue && election.status !== 'closed') {
+      setActionNotice('Les résultats ne peuvent être publiés qu’après la clôture du scrutin.');
+      return;
+    }
     const confirmed = window.confirm(nextValue
       ? 'Publier les résultats de cette élection ? Ils pourront être consultés par les personnes autorisées par la plateforme.'
       : 'Retirer la publication des résultats de cette élection ?');
@@ -508,6 +512,28 @@ export default function App() {
 
   async function changeElectionStatus(election, status) {
     setActionNotice('');
+    if (status === 'open') {
+      const electionPositions = positions.filter(position => position.election_id === election.id);
+      if (!electionPositions.length) {
+        setActionNotice('Impossible d’ouvrir ce scrutin : ajoutez au moins un poste.');
+        return;
+      }
+      const positionsWithoutCandidates = electionPositions.filter(position =>
+        !candidates.some(candidate => candidate.position_id === position.id && candidate.election_id === election.id)
+      );
+      if (positionsWithoutCandidates.length) {
+        setActionNotice('Impossible d’ouvrir ce scrutin : chaque poste doit avoir au moins un candidat.');
+        return;
+      }
+      if (election.starts_at && election.ends_at && new Date(election.ends_at) <= new Date(election.starts_at)) {
+        setActionNotice('Impossible d’ouvrir ce scrutin : la date de fin doit être postérieure à la date de début.');
+        return;
+      }
+    }
+    if (status === 'open' && election.status === 'closed') {
+      setActionNotice('Un scrutin clôturé ne peut pas être rouvert.');
+      return;
+    }
     const { error } = await supabase.from('elections').update({ status }).eq('id', election.id);
     if (error) setActionNotice('Erreur : ' + error.message);
     else { setActionNotice('Statut du scrutin mis à jour.'); await loadAdminData(); }
