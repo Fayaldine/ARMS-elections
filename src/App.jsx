@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ArrowRight, ShieldCheck, Vote, Users, Mail, LogOut } from 'lucide-react';
+import { ArrowRight, ShieldCheck, Vote, Users, Mail, LogOut, LayoutDashboard, Settings, CalendarDays, UserRound, LockKeyhole } from 'lucide-react';
 import { supabase, supabaseConfigured } from './supabase';
 
 export default function App() {
@@ -7,6 +7,9 @@ export default function App() {
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [adminLoading, setAdminLoading] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [adminError, setAdminError] = useState('');
 
   useEffect(() => {
     if (!supabase) return;
@@ -16,6 +19,26 @@ export default function App() {
     });
     return () => data.subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    async function verifyAdmin() {
+      setIsAdmin(false);
+      setAdminError('');
+      if (!session?.user) return;
+      setAdminLoading(true);
+      const { data, error } = await supabase.rpc('is_arms_admin');
+      if (!active) return;
+      if (error) {
+        setAdminError("Impossible de vérifier les droits administrateur. Vérifiez la fonction is_arms_admin dans Supabase.");
+      } else {
+        setIsAdmin(data === true);
+      }
+      setAdminLoading(false);
+    }
+    verifyAdmin();
+    return () => { active = false; };
+  }, [session]);
 
   async function signIn(event) {
     event.preventDefault();
@@ -35,6 +58,8 @@ export default function App() {
 
   async function signOut() {
     if (supabase) await supabase.auth.signOut();
+    setIsAdmin(false);
+    setNotice('');
   }
 
   return (
@@ -65,12 +90,18 @@ export default function App() {
               <span className="card-kicker">SESSION ACTIVE</span>
               <h2 id="login-title">Vous êtes connecté.</h2>
               <p className="muted">{session.user.email}</p>
-              <div className="info-box">Votre espace électeur sera disponible dès que les élections seront publiées par l'administration.</div>
+              {adminLoading ? (
+                <div className="info-box">Vérification des droits d'administration…</div>
+              ) : isAdmin ? (
+                <div className="admin-status"><ShieldCheck size={17} /> Accès administrateur confirmé</div>
+              ) : (
+                <div className="info-box">{adminError || "Votre compte est connecté, mais il ne dispose pas des droits administrateur. Vous pourrez accéder à l'espace électeur lorsque des élections seront publiées."}</div>
+              )}
               <button className="primary-button" onClick={signOut}>Se déconnecter <LogOut size={17} /></button>
             </>
           ) : (
             <>
-              <span className="card-kicker">ESPACE ÉLECTEUR</span>
+              <span className="card-kicker">ESPACE ÉLECTEUR / ADMINISTRATION</span>
               <h2 id="login-title">Se connecter</h2>
               <p className="muted">Saisissez votre adresse e-mail. Nous vous enverrons un lien de connexion sécurisé.</p>
               <form onSubmit={signIn}>
@@ -84,6 +115,40 @@ export default function App() {
           )}
         </section>
       </section>
+
+      {session && isAdmin && (
+        <section className="admin-panel">
+          <div className="admin-heading">
+            <div>
+              <span className="card-kicker">ESPACE PRIVÉ</span>
+              <h2><LayoutDashboard size={25} /> Tableau de bord administrateur</h2>
+              <p>Bienvenue dans l'administration de la plateforme électorale ARMS.</p>
+            </div>
+            <span className="admin-status"><LockKeyhole size={16} /> Accès sécurisé</span>
+          </div>
+          <div className="admin-grid">
+            <article className="admin-tile">
+              <span className="admin-tile-icon"><CalendarDays size={21} /></span>
+              <h3>Élections</h3>
+              <p>Créer un scrutin, définir ses dates et gérer son état.</p>
+              <span className="coming-soon">Configuration à construire</span>
+            </article>
+            <article className="admin-tile">
+              <span className="admin-tile-icon"><Settings size={21} /></span>
+              <h3>Postes à pourvoir</h3>
+              <p>Définir les fonctions concernées par chaque élection.</p>
+              <span className="coming-soon">Configuration à construire</span>
+            </article>
+            <article className="admin-tile">
+              <span className="admin-tile-icon"><UserRound size={21} /></span>
+              <h3>Candidats</h3>
+              <p>Enregistrer les candidats et les associer aux postes.</p>
+              <span className="coming-soon">Configuration à construire</span>
+            </article>
+          </div>
+          <p className="admin-note">Cette première version vérifie réellement ton rôle d'administrateur dans Supabase. Les formulaires de gestion seront activés après validation de cette étape.</p>
+        </section>
+      )}
 
       <section className="feature-grid">
         <article><span className="feature-icon"><Users size={20} /></span><h3>Accessible aux membres</h3><p>Participez à distance depuis votre téléphone ou votre ordinateur.</p></article>
