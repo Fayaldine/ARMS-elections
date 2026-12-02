@@ -302,6 +302,32 @@ export default function App() {
     setSaving(false);
   }
 
+  async function deletePosition(position) {
+    const election = elections.find(item => item.id === position.election_id);
+    const hasCandidates = candidates.some(item => item.position_id === position.id);
+    const hasVotes = ballotRows.some(row => row.position_id === position.id);
+    const hasParticipation = participationRows.some(row => row.election_id === position.election_id);
+    if (resultsError || dataLoading) {
+      setActionNotice('Suppression impossible : vérifiez d’abord que les données des votes sont correctement chargées.');
+      return;
+    }
+    if (election?.status === 'open' || hasCandidates || hasVotes || hasParticipation) {
+      setActionNotice('Suppression refusée : clôturez le scrutin et retirez d’abord les candidats. Aucun poste lié à des votes ne peut être supprimé.');
+      return;
+    }
+    if (!window.confirm('Supprimer définitivement le poste « ' + position.title + ' » ?')) return;
+    setSaving(true);
+    setActionNotice('');
+    const { error } = await supabase.from('positions').delete().eq('id', position.id);
+    if (error) setActionNotice('Erreur : ' + error.message);
+    else {
+      setActionNotice('Poste supprimé.');
+      if (editingPositionId === position.id) setEditingPositionId('');
+      await loadAdminData();
+    }
+    setSaving(false);
+  }
+
   async function deleteCandidate(candidate) {
     const election = elections.find(item => item.id === candidate.election_id);
     const hasVotes = ballotRows.some(row => row.candidate_id === candidate.id);
@@ -590,13 +616,19 @@ export default function App() {
                 const hasVotes = ballotRows.some(row => row.position_id === p.id);
                 const election = elections.find(item => item.id === p.election_id);
                 const seatsLocked = hasVotes || election?.status === 'open';
+                const deleteLocked = seatsLocked || !!election && election.status === 'open' ||
+                  candidates.some(item => item.position_id === p.id) ||
+                  participationRows.some(row => row.election_id === p.election_id) ||
+                  !!resultsError || dataLoading;
                 return <article className="record-card" key={p.id}>
                   <strong>{p.title}</strong>
                   <p>{election?.title || 'Élection'}</p>
                   <small>{p.seats} siège(s)</small>
                   <div className="record-actions">
                     <button className="secondary-action" type="button" onClick={() => editingPositionId === p.id ? setEditingPositionId('') : startEditPosition(p)}>{editingPositionId === p.id ? 'Annuler' : 'Modifier'}</button>
+                    <button className="secondary-action" type="button" disabled={deleteLocked || saving} onClick={() => deletePosition(p)}>Supprimer</button>
                   </div>
+                  {deleteLocked && <p className="muted">Suppression possible uniquement si le scrutin est clôturé ou en brouillon, sans candidat, vote ni participation.</p>}
                   {editingPositionId === p.id && <form className="management-form edit-election-form" onSubmit={event => savePositionEdits(event, p)}>
                     <h3>Modifier le poste</h3>
                     <label>Intitulé du poste *</label>
