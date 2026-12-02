@@ -302,6 +302,32 @@ export default function App() {
     setSaving(false);
   }
 
+  async function deleteElection(election) {
+    const hasPositions = positions.some(item => item.election_id === election.id);
+    const hasCandidates = candidates.some(item => item.election_id === election.id);
+    const hasVotes = ballotRows.some(row => row.election_id === election.id);
+    const hasParticipation = participationRows.some(row => row.election_id === election.id);
+    if (resultsError || dataLoading) {
+      setActionNotice('Suppression impossible : vérifiez d’abord que les données des votes sont correctement chargées.');
+      return;
+    }
+    if (election.status === 'open' || hasPositions || hasCandidates || hasVotes || hasParticipation) {
+      setActionNotice('Suppression refusée : clôturez le scrutin et supprimez d’abord ses candidats et ses postes. Une élection ayant reçu des votes ne peut pas être supprimée.');
+      return;
+    }
+    if (!window.confirm('Supprimer définitivement l’élection « ' + election.title + ' » ? Cette action est irréversible.')) return;
+    setSaving(true);
+    setActionNotice('');
+    const { error } = await supabase.from('elections').delete().eq('id', election.id);
+    if (error) setActionNotice('Erreur : ' + error.message);
+    else {
+      setActionNotice('Élection supprimée.');
+      if (editingElectionId === election.id) setEditingElectionId('');
+      await loadAdminData();
+    }
+    setSaving(false);
+  }
+
   async function deletePosition(position) {
     const election = elections.find(item => item.id === position.election_id);
     const hasCandidates = candidates.some(item => item.position_id === position.id);
@@ -575,16 +601,22 @@ export default function App() {
                 const hasVotes = ballotRows.some(row => row.election_id === e.id) ||
                   participationRows.some(row => row.election_id === e.id);
                 const datesLocked = e.status === 'open' || hasVotes;
+                const hasPositions = positions.some(item => item.election_id === e.id);
+                const hasCandidates = candidates.some(item => item.election_id === e.id);
+                const deleteLocked = e.status === 'open' || hasPositions || hasCandidates || hasVotes ||
+                  participationRows.some(row => row.election_id === e.id) || !!resultsError || dataLoading;
                 return <article className="record-card" key={e.id}>
                   <div className="record-top"><strong>{e.title}</strong><span className={'status-pill ' + e.status}>{e.status === 'open' ? 'Ouverte' : e.status === 'closed' ? 'Clôturée' : 'Brouillon'}</span></div>
                   {e.description && <p>{e.description}</p>}
                   <small>Début : {formatDate(e.starts_at)} · Fin : {formatDate(e.ends_at)}</small>
                   <div className="record-actions">
                     <button className="secondary-action" type="button" onClick={() => editingElectionId === e.id ? setEditingElectionId('') : startEditElection(e)}>{editingElectionId === e.id ? 'Annuler la modification' : 'Modifier'}</button>
+                    <button className="secondary-action" type="button" disabled={deleteLocked || saving} onClick={() => deleteElection(e)}>Supprimer</button>
                     {e.status !== 'open' && <button onClick={() => changeElectionStatus(e,'open')}>Ouvrir</button>}
                     {e.status !== 'closed' && <button className="secondary-action" onClick={() => changeElectionStatus(e,'closed')}>Clôturer</button>}
                     {e.status === 'open' && <button className="secondary-action" onClick={() => changeElectionStatus(e,'draft')}>Remettre en brouillon</button>}
                   </div>
+                  {deleteLocked && <p className="muted">Suppression possible uniquement pour une élection clôturée ou en brouillon, sans poste, candidat, vote ni participation.</p>}
                   {editingElectionId === e.id && <form className="management-form edit-election-form" onSubmit={event => saveElectionEdits(event, e)}>
                     <h3>Modifier l’élection</h3>
                     <label>Intitulé *</label>
