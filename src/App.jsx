@@ -133,6 +133,14 @@ export default function App() {
       setVoterLoading(false);
       return;
     }
+    const { data: votedElectionIds, error: participationError } = await supabase.rpc('get_my_arms_voted_elections');
+    if (participationError) {
+      setVoterError('Impossible de vérifier votre participation : ' + participationError.message);
+      setVoterLoading(false);
+      return;
+    }
+    setLocallyVoted(Array.isArray(votedElectionIds) ? votedElectionIds : []);
+
     const now = Date.now();
     const available = (openElections || []).filter(e =>
       (!e.starts_at || new Date(e.starts_at).getTime() <= now) &&
@@ -202,6 +210,7 @@ export default function App() {
   async function signOut() {
     if (supabase) await supabase.auth.signOut();
     setIsAdmin(false);
+    setLocallyVoted([]);
     setNotice('');
     setActionNotice('');
   }
@@ -803,7 +812,7 @@ export default function App() {
                 const electionPositions = voterPositions.filter(p => p.election_id === selectedElectionId);
                 const alreadyVoted = locallyVoted.includes(selectedElectionId);
                 if (!election) return null;
-                if (alreadyVoted) return <div className="action-message"><CheckCircle2 size={17} />Votre vote a été confirmé sur cet appareil. Le serveur empêche également toute deuxième participation avec ce compte.</div>;
+                if (alreadyVoted) return <div className="action-message"><CheckCircle2 size={17} />Votre participation à cette élection est déjà enregistrée. Vous ne pouvez pas voter une deuxième fois avec ce compte.</div>;
                 return (
                   <form className="ballot-form" onSubmit={submitVote}>
                     {election.description && <p className="ballot-description">{election.description}</p>}
