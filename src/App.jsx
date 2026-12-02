@@ -217,6 +217,37 @@ export default function App() {
     setSaving(false);
   }
 
+  function exportResultsCsv() {
+    if (resultsError) {
+      setActionNotice('Export impossible : les résultats ne sont pas chargés correctement.');
+      return;
+    }
+    const rows = [['Élection', 'Poste', 'Candidat', 'Voix', 'Pourcentage', 'Total des voix du poste', 'Nombre de votants']];
+    elections.forEach(election => {
+      const totalVoters = participationRows.filter(row => row.election_id === election.id).length;
+      positions.filter(position => position.election_id === election.id).forEach(position => {
+        const positionBallots = ballotRows.filter(row => row.position_id === position.id && row.election_id === election.id);
+        const totalVotes = positionBallots.length;
+        candidates.filter(candidate => candidate.position_id === position.id && candidate.election_id === election.id).forEach(candidate => {
+          const votes = positionBallots.filter(ballot => ballot.candidate_id === candidate.id).length;
+          const percentage = totalVotes ? ((votes / totalVotes) * 100).toFixed(1).replace('.', ',') : '0,0';
+          rows.push([election.title, position.title, candidate.full_name, votes, percentage + '%', totalVotes, totalVoters]);
+        });
+      });
+    });
+    const csv = '\\uFEFF' + rows.map(row => row.map(value => '"' + String(value ?? '').replace(/"/g, '""') + '"').join(';')).join('\\r\\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'resultats-elections-arms.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    setActionNotice('Export CSV des résultats téléchargé.');
+  }
+
   async function toggleResultsPublication(election) {
     const nextValue = !election.results_published;
     const confirmed = window.confirm(nextValue
@@ -381,7 +412,7 @@ export default function App() {
 
 
           {activeTab === 'results' && <div className="results-area">
-            <div className="results-intro"><h3>Résultats des scrutins</h3><p>Consultation réservée à l’administrateur. Les bulletins sont comptabilisés sans afficher l’identité des votants.</p></div>
+            <div className="results-intro"><h3>Résultats des scrutins</h3><p>Consultation réservée à l’administrateur. Les bulletins sont comptabilisés sans afficher l’identité des votants.</p><button className="secondary-action" type="button" onClick={exportResultsCsv} disabled={dataLoading || !!resultsError || !elections.length}>Exporter les résultats (CSV)</button></div>
             {resultsError && <div className="action-message error"><AlertCircle size={16} />Impossible de charger les résultats : {resultsError}. Vérifiez les droits de lecture administrateur sur les tables ballots et election_participation.</div>}
             {!resultsError && elections.length === 0 && <div className="empty-state">Aucune élection enregistrée.</div>}
             {!resultsError && elections.map(election => {
