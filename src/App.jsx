@@ -5,6 +5,11 @@ import { supabase } from './supabase';
 const emptyElection = { title: '', description: '', starts_at: '', ends_at: '' };
 const emptyPosition = { election_id: '', title: '', seats: 1 };
 const emptyCandidate = { election_id: '', position_id: '', full_name: '', bio: '', photo_url: '' };
+function toLocalInput(value) {
+  if (!value) return '';
+  const date = new Date(value);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
 
 function toIso(value) {
   return value ? new Date(value).toISOString() : null;
@@ -36,6 +41,8 @@ export default function App() {
   const [positionForm, setPositionForm] = useState(emptyPosition);
   const [candidateForm, setCandidateForm] = useState(emptyCandidate);
   const [saving, setSaving] = useState(false);
+  const [editingElectionId, setEditingElectionId] = useState('');
+  const [editElectionForm, setEditElectionForm] = useState(emptyElection);
   const [voterElections, setVoterElections] = useState([]);
   const [voterPositions, setVoterPositions] = useState([]);
   const [voterCandidates, setVoterCandidates] = useState([]);
@@ -265,6 +272,52 @@ export default function App() {
     }
   }
 
+  function startEditElection(election) {
+    setEditingElectionId(election.id);
+    setEditElectionForm({
+      title: election.title || '',
+      description: election.description || '',
+      starts_at: toLocalInput(election.starts_at),
+      ends_at: toLocalInput(election.ends_at)
+    });
+    setActionNotice('');
+  }
+
+  async function saveElectionEdits(event, election) {
+    event.preventDefault();
+    const hasVotes = ballotRows.some(row => row.election_id === election.id) ||
+      participationRows.some(row => row.election_id === election.id);
+    const datesLocked = election.status === 'open' || hasVotes;
+    if (!editElectionForm.title.trim()) {
+      setActionNotice('Erreur : le titre de l’élection est obligatoire.');
+      return;
+    }
+    if (!datesLocked && editElectionForm.starts_at && editElectionForm.ends_at &&
+        new Date(editElectionForm.ends_at) <= new Date(editElectionForm.starts_at)) {
+      setActionNotice('Erreur : la date de fin doit être postérieure à la date de début.');
+      return;
+    }
+    setSaving(true);
+    setActionNotice('');
+    const changes = {
+      title: editElectionForm.title.trim(),
+      description: editElectionForm.description.trim() || null
+    };
+    if (!datesLocked) {
+      changes.starts_at = toIso(editElectionForm.starts_at);
+      changes.ends_at = toIso(editElectionForm.ends_at);
+    }
+    const { error } = await supabase.from('elections').update(changes).eq('id', election.id);
+    if (error) setActionNotice('Erreur : ' + error.message);
+    else {
+      setActionNotice('Informations de l’élection mises à jour.');
+      setEditingElectionId('');
+      setEditElectionForm(emptyElection);
+      await loadAdminData();
+    }
+    setSaving(false);
+  }
+
   async function changeElectionStatus(election, status) {
     setActionNotice('');
     const { error } = await supabase.from('elections').update({ status }).eq('id', election.id);
@@ -388,12 +441,35 @@ export default function App() {
             <div className="management-list">
               <h3>Élections enregistrées</h3>
               {!elections.length && <p className="empty-state">Aucune élection pour le moment. Créez votre premier scrutin.</p>}
-              {elections.map(e => <article className="record-card" key={e.id}>
-                <div className="record-top"><strong>{e.title}</strong><span className={'status-pill ' + e.status}>{e.status === 'open' ? 'Ouverte' : e.status === 'closed' ? 'Clôturée' : 'Brouillon'}</span></div>
-                {e.description && <p>{e.description}</p>}
-                <small>Début : {formatDate(e.starts_at)} · Fin : {formatDate(e.ends_at)}</small>
-                <div className="record-actions">{e.status !== 'open' && <button onClick={() => changeElectionStatus(e,'open')}>Ouvrir</button>}{e.status !== 'closed' && <button className="secondary-action" onClick={() => changeElectionStatus(e,'closed')}>Clôturer</button>}{e.status === 'open' && <button className="secondary-action" onClick={() => changeElectionStatus(e,'draft')}>Remettre en brouillon</button>}</div>
-              </article>)}
+              {elections.map(e => {
+                const hasVotes = ballotRows.some(row => row.election_id === e.id) ||
+                  participationRows.some(row => row.election_id === e.id);
+                const datesLocked = e.status === 'open' || hasVotes;
+                return <article className="record-card" key={e.id}>
+                  <div className="record-top"><strong>{e.title}</strong><span className={'status-pill ' + e.status}>{e.status === 'open' ? 'Ouverte' : e.status === 'closed' ? 'Clôturée' : 'Brouillon'}</span></div>
+                  {e.description && <p>{e.description}</p>}
+                  <small>Début : {formatDate(e.starts_at)} · Fin : {formatDate(e.ends_at)}</small>
+                  <div className="record-actions">
+                    <button className="secondary-action" type="button" onClick={() => editingElectionId === e.id ? setEditingElectionId('') : startEditElection(e)}>{editingElectionId === e.id ? 'Annuler la modification' : 'Modifier'}</button>
+                    {e.status !== 'open' && <button onClick={() => changeElectionStatus(e,'open')}>Ouvrir</button>}
+                    {e.status !== 'closed' && <button className="secondary-action" onClick={() => changeElectionStatus(e,'closed')}>Clôturer</button>}
+                    {e.status === 'open' && <button className="secondary-action" onClick={() => changeElectionStatus(e,'draft')}>Remettre en brouillon</button>}
+                  </div>
+                  {editingElectionId === e.id && <form className="management-form edit-election-form" onSubmit={event => saveElectionEdits(event, e)}>
+                    <h3>Modifier l’élection</h3>
+                    <label>Intitulé *</label>
+                    <input value={editElectionForm.title} onChange={event => setEditElectionForm({...editElectionForm, title: event.target.value})} required />
+                    <label>Description</label>
+                    <textarea rows="3" value={editElectionForm.description} onChange={event => setEditElectionForm({...editElectionForm, description: event.target.value})} />
+                    <label>Date et heure de début</label>
+                    <input type="datetime-local" value={editElectionForm.starts_at} disabled={datesLocked} onChange={event => setEditElectionForm({...editElectionForm, starts_at: event.target.value})} />
+                    <label>Date et heure de fin</label>
+                    <input type="datetime-local" value={editElectionForm.ends_at} disabled={datesLocked} onChange={event => setEditElectionForm({...editElectionForm, ends_at: event.target.value})} />
+                    {datesLocked && <p className="muted">Les dates sont verrouillées car le scrutin est ouvert ou des votes ont déjà été enregistrés. Vous pouvez toujours corriger le titre et la description.</p>}
+                    <button className="primary-button" type="submit" disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer les modifications'}</button>
+                  </form>}
+                </article>;
+              })}
             </div>
           </div>}
 
