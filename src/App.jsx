@@ -25,6 +25,9 @@ export default function App() {
   const [elections, setElections] = useState([]);
   const [positions, setPositions] = useState([]);
   const [candidates, setCandidates] = useState([]);
+  const [ballotRows, setBallotRows] = useState([]);
+  const [participationRows, setParticipationRows] = useState([]);
+  const [resultsError, setResultsError] = useState('');
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState('');
   const [actionNotice, setActionNotice] = useState('');
@@ -72,10 +75,12 @@ export default function App() {
     if (!supabase) return;
     setDataLoading(true);
     setDataError('');
-    const [e, p, c] = await Promise.all([
+    const [e, p, c, ballotRowsResult, participationRowsResult] = await Promise.all([
       supabase.from('elections').select('id,title,description,status,starts_at,ends_at,results_published,created_at').order('created_at', { ascending: false }),
       supabase.from('positions').select('id,election_id,title,seats,sort_order').order('sort_order', { ascending: true }),
-      supabase.from('candidates').select('id,election_id,position_id,full_name,bio,photo_url,created_at').order('created_at', { ascending: false })
+      supabase.from('candidates').select('id,election_id,position_id,full_name,bio,photo_url,created_at').order('created_at', { ascending: false }),
+      supabase.from('ballots').select('election_id,position_id,candidate_id,cast_at'),
+      supabase.from('election_participation').select('election_id,user_id,voted_at')
     ]);
     const firstError = e.error || p.error || c.error;
     if (firstError) setDataError(firstError.message);
@@ -83,6 +88,15 @@ export default function App() {
       setElections(e.data || []);
       setPositions(p.data || []);
       setCandidates(c.data || []);
+    }
+    if (ballotRowsResult.error || participationRowsResult.error) {
+      setResultsError((ballotRowsResult.error || participationRowsResult.error).message);
+      setBallotRows([]);
+      setParticipationRows([]);
+    } else {
+      setResultsError('');
+      setBallotRows(ballotRowsResult.data || []);
+      setParticipationRows(participationRowsResult.data || []);
     }
     setDataLoading(false);
   }
@@ -307,6 +321,7 @@ export default function App() {
             <button className={activeTab === 'elections' ? 'active' : ''} onClick={() => setActiveTab('elections')}><CalendarDays size={16} /> Élections ({elections.length})</button>
             <button className={activeTab === 'positions' ? 'active' : ''} onClick={() => setActiveTab('positions')}><Settings size={16} /> Postes ({positions.length})</button>
             <button className={activeTab === 'candidates' ? 'active' : ''} onClick={() => setActiveTab('candidates')}><UserRound size={16} /> Candidats ({candidates.length})</button>
+            <button className={activeTab === 'results' ? 'active' : ''} onClick={() => setActiveTab('results')}><Vote size={16} /> Résultats</button>
           </div>
 
           {actionNotice && <div className={actionNotice.startsWith('Erreur') ? 'action-message error' : 'action-message'}><CheckCircle2 size={16} />{actionNotice}</div>}
@@ -345,6 +360,40 @@ export default function App() {
             <div className="management-list"><h3>Postes enregistrés</h3>{!positions.length && <p className="empty-state">Aucun poste enregistré.</p>}
               {positions.map(p => <article className="record-card" key={p.id}><strong>{p.title}</strong><p>{elections.find(e => e.id === p.election_id)?.title || 'Élection'}</p><small>{p.seats} siège(s)</small></article>)}
             </div>
+          </div>}
+
+
+          {activeTab === 'results' && <div className="results-area">
+            <div className="results-intro"><h3>Résultats des scrutins</h3><p>Consultation réservée à l’administrateur. Les bulletins sont comptabilisés sans afficher l’identité des votants.</p></div>
+            {resultsError && <div className="action-message error"><AlertCircle size={16} />Impossible de charger les résultats : {resultsError}. Vérifiez les droits de lecture administrateur sur les tables ballots et election_participation.</div>}
+            {!resultsError && elections.length === 0 && <div className="empty-state">Aucune élection enregistrée.</div>}
+            {!resultsError && elections.map(election => {
+              const electionPositions = positions.filter(p => p.election_id === election.id);
+              const totalVoters = participationRows.filter(row => row.election_id === election.id).length;
+              const electionBallots = ballotRows.filter(row => row.election_id === election.id);
+              return <article className="results-election" key={election.id}>
+                <div className="results-election-head"><div><strong>{election.title}</strong><small>{election.status === 'open' ? 'Scrutin ouvert' : election.status === 'closed' ? 'Scrutin clôturé' : 'Brouillon'}</small></div><span className="results-total">{totalVoters} votant(s)</span></div>
+                {electionPositions.length === 0 && <p className="empty-state">Aucun poste configuré.</p>}
+                {electionPositions.map(position => {
+                  const positionBallots = electionBallots.filter(row => row.position_id === position.id);
+                  const totalVotes = positionBallots.length;
+                  const positionCandidates = candidates.filter(candidate => candidate.position_id === position.id && candidate.election_id === election.id);
+                  return <div className="result-position" key={position.id}>
+                    <div className="result-position-head"><strong>{position.title}</strong><span>{totalVotes} voix</span></div>
+                    {positionCandidates.length === 0 && <p className="empty-state">Aucun candidat.</p>}
+                    {positionCandidates.map(candidate => {
+                      const votes = positionBallots.filter(row => row.candidate_id === candidate.id).length;
+                      const percentage = totalVotes ? Math.round((votes / totalVotes) * 100) : 0;
+                      return <div className="result-candidate" key={candidate.id}>
+                        <div className="result-candidate-line"><span>{candidate.full_name}</span><strong>{votes} voix · {percentage}%</strong></div>
+                        <div className="result-track"><span style={{width: percentage + '%'}} /></div>
+                      </div>;
+                    })}
+                  </div>;
+                })}
+                <div className="results-footnote">État de publication : {election.results_published ? 'publiés' : 'non publiés'} · Les résultats affichés ici sont réservés à l’administration.</div>
+              </article>;
+            })}
           </div>}
 
           {activeTab === 'candidates' && <div className="management-layout">
