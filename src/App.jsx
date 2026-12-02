@@ -518,14 +518,19 @@ export default function App() {
     const election = voterElections.find(e => e.id === selectedElectionId);
     if (!election) return;
     const electionPositions = voterPositions.filter(p => p.election_id === election.id);
-    if (!electionPositions.length || electionPositions.some(p => !voteSelections[p.id])) {
-      setVoteNotice('Veuillez sélectionner un candidat pour chaque poste avant de confirmer.');
+    if (!electionPositions.length || electionPositions.some(p => {
+      const selected = voteSelections[p.id] || [];
+      return selected.length < 1 || selected.length > Number(p.seats || 1);
+    })) {
+      setVoteNotice('Sélectionnez au moins un candidat pour chaque poste, sans dépasser le nombre de sièges indiqué.');
       return;
     }
-    const selections = electionPositions.map(p => ({
-      position_id: p.id,
-      candidate_id: voteSelections[p.id]
-    }));
+    const selections = electionPositions.flatMap(p =>
+      (voteSelections[p.id] || []).map(candidateId => ({
+        position_id: p.id,
+        candidate_id: candidateId
+      }))
+    );
     const confirmed = window.confirm('Confirmez-vous votre vote ? Après validation, vous ne pourrez plus voter une deuxième fois pour cette élection.');
     if (!confirmed) return;
     setVoteBusy(true);
@@ -538,7 +543,7 @@ export default function App() {
       setVoteNotice(error.message || 'Le vote n’a pas pu être enregistré.');
     } else if (data?.success) {
       setVoteNotice(data.message || 'Votre vote a été enregistré.');
-      setLocallyVoted(previous => [...previous, election.id]);
+      setLocallyVoted(previous => previous.includes(election.id) ? previous : [...previous, election.id]);
       setVoteSelections({});
     } else {
       setVoteNotice('Le serveur n’a pas confirmé l’enregistrement du vote. Contactez le bureau de l’association avant de réessayer.');
@@ -820,19 +825,38 @@ export default function App() {
                     {!electionPositions.length && <div className="empty-state">Les postes de cette élection ne sont pas encore configurés.</div>}
                     {electionPositions.map(position => {
                       const options = voterCandidates.filter(c => c.position_id === position.id && c.election_id === selectedElectionId);
+                      const selectedIds = voteSelections[position.id] || [];
+                      const maxChoices = Number(position.seats || 1);
+                      const limitReached = selectedIds.length >= maxChoices;
                       return (
                         <fieldset className="position-vote" key={position.id}>
                           <legend>{position.title}</legend>
-                          <p className="position-hint">Sélectionnez un candidat pour ce poste.</p>
+                          <p className="position-hint">Choisissez de 1 à {maxChoices} candidat(s) pour {maxChoices} siège(s). Sélectionnés : {selectedIds.length}/{maxChoices}.</p>
                           {!options.length && <p className="empty-state">Aucun candidat n’est enregistré pour ce poste.</p>}
                           <div className="candidate-options">
-                            {options.map(candidate => (
-                              <label className={'candidate-option ' + (voteSelections[position.id] === candidate.id ? 'selected' : '')} key={candidate.id}>
-                                <input type="radio" name={'position-' + position.id} value={candidate.id} checked={voteSelections[position.id] === candidate.id} onChange={() => setVoteSelections(previous => ({...previous, [position.id]: candidate.id}))} />
-                                {candidate.photo_url ? <img src={candidate.photo_url} alt="" /> : <span className="candidate-avatar"><UserRound size={22} /></span>}
-                                <span className="candidate-details"><strong>{candidate.full_name}</strong>{candidate.bio && <small>{candidate.bio}</small>}</span>
-                              </label>
-                            ))}
+                            {options.map(candidate => {
+                              const checked = selectedIds.includes(candidate.id);
+                              return (
+                                <label className={'candidate-option ' + (checked ? 'selected' : '')} key={candidate.id}>
+                                  <input
+                                    type="checkbox"
+                                    name={'position-' + position.id}
+                                    value={candidate.id}
+                                    checked={checked}
+                                    disabled={!checked && limitReached}
+                                    onChange={() => setVoteSelections(previous => {
+                                      const current = previous[position.id] || [];
+                                      const next = current.includes(candidate.id)
+                                        ? current.filter(id => id !== candidate.id)
+                                        : current.length < maxChoices ? [...current, candidate.id] : current;
+                                      return {...previous, [position.id]: next};
+                                    })}
+                                  />
+                                  {candidate.photo_url ? <img src={candidate.photo_url} alt="" /> : <span className="candidate-avatar"><UserRound size={22} /></span>}
+                                  <span className="candidate-details"><strong>{candidate.full_name}</strong>{candidate.bio && <small>{candidate.bio}</small>}</span>
+                                </label>
+                              );
+                            })}
                           </div>
                         </fieldset>
                       );
