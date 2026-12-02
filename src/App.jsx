@@ -43,6 +43,8 @@ export default function App() {
   const [saving, setSaving] = useState(false);
   const [editingElectionId, setEditingElectionId] = useState('');
   const [editElectionForm, setEditElectionForm] = useState(emptyElection);
+  const [editingPositionId, setEditingPositionId] = useState('');
+  const [editPositionForm, setEditPositionForm] = useState({ title: '', seats: 1 });
   const [voterElections, setVoterElections] = useState([]);
   const [voterPositions, setVoterPositions] = useState([]);
   const [voterCandidates, setVoterCandidates] = useState([]);
@@ -206,6 +208,41 @@ export default function App() {
     });
     if (error) setActionNotice('Erreur : ' + error.message);
     else { setPositionForm(emptyPosition); setActionNotice('Poste ajouté à l’élection.'); await loadAdminData(); }
+    setSaving(false);
+  }
+
+  function startEditPosition(position) {
+    setEditingPositionId(position.id);
+    setEditPositionForm({ title: position.title || '', seats: position.seats || 1 });
+    setActionNotice('');
+  }
+
+  async function savePositionEdits(event, position) {
+    event.preventDefault();
+    const hasVotes = ballotRows.some(row => row.position_id === position.id);
+    const election = elections.find(item => item.id === position.election_id);
+    const seatsLocked = hasVotes || election?.status === 'open';
+    if (!editPositionForm.title.trim()) {
+      setActionNotice('Erreur : l’intitulé du poste est obligatoire.');
+      return;
+    }
+    const seats = Number(editPositionForm.seats);
+    if (!Number.isInteger(seats) || seats < 1 || seats > 20) {
+      setActionNotice('Erreur : le nombre de sièges doit être compris entre 1 et 20.');
+      return;
+    }
+    setSaving(true);
+    setActionNotice('');
+    const changes = { title: editPositionForm.title.trim() };
+    if (!seatsLocked) changes.seats = seats;
+    const { error } = await supabase.from('positions').update(changes).eq('id', position.id);
+    if (error) setActionNotice('Erreur : ' + error.message);
+    else {
+      setActionNotice('Poste mis à jour.');
+      setEditingPositionId('');
+      setEditPositionForm({ title: '', seats: 1 });
+      await loadAdminData();
+    }
     setSaving(false);
   }
 
@@ -482,7 +519,28 @@ export default function App() {
               <button className="primary-button" disabled={saving || !elections.length}>{saving ? 'Enregistrement…' : 'Ajouter le poste'} <Plus size={16} /></button>
             </form>
             <div className="management-list"><h3>Postes enregistrés</h3>{!positions.length && <p className="empty-state">Aucun poste enregistré.</p>}
-              {positions.map(p => <article className="record-card" key={p.id}><strong>{p.title}</strong><p>{elections.find(e => e.id === p.election_id)?.title || 'Élection'}</p><small>{p.seats} siège(s)</small></article>)}
+              {positions.map(p => {
+                const hasVotes = ballotRows.some(row => row.position_id === p.id);
+                const election = elections.find(item => item.id === p.election_id);
+                const seatsLocked = hasVotes || election?.status === 'open';
+                return <article className="record-card" key={p.id}>
+                  <strong>{p.title}</strong>
+                  <p>{election?.title || 'Élection'}</p>
+                  <small>{p.seats} siège(s)</small>
+                  <div className="record-actions">
+                    <button className="secondary-action" type="button" onClick={() => editingPositionId === p.id ? setEditingPositionId('') : startEditPosition(p)}>{editingPositionId === p.id ? 'Annuler' : 'Modifier'}</button>
+                  </div>
+                  {editingPositionId === p.id && <form className="management-form edit-election-form" onSubmit={event => savePositionEdits(event, p)}>
+                    <h3>Modifier le poste</h3>
+                    <label>Intitulé du poste *</label>
+                    <input value={editPositionForm.title} onChange={event => setEditPositionForm({...editPositionForm, title: event.target.value})} required />
+                    <label>Nombre de sièges *</label>
+                    <input type="number" min="1" max="20" value={editPositionForm.seats} disabled={seatsLocked} onChange={event => setEditPositionForm({...editPositionForm, seats: event.target.value})} required />
+                    {seatsLocked && <p className="muted">Le nombre de sièges est verrouillé car le scrutin est ouvert ou des votes ont été enregistrés. L’intitulé reste modifiable.</p>}
+                    <button className="primary-button" type="submit" disabled={saving}>{saving ? 'Enregistrement…' : 'Enregistrer les modifications'}</button>
+                  </form>}
+                </article>;
+              })}
             </div>
           </div>}
 
