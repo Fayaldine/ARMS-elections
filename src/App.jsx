@@ -217,6 +217,23 @@ export default function App() {
     setSaving(false);
   }
 
+  async function toggleResultsPublication(election) {
+    const nextValue = !election.results_published;
+    const confirmed = window.confirm(nextValue
+      ? 'Publier les résultats de cette élection ? Ils pourront être consultés par les personnes autorisées par la plateforme.'
+      : 'Retirer la publication des résultats de cette élection ?');
+    if (!confirmed) return;
+    setActionNotice('');
+    const { error } = await supabase.from('elections')
+      .update({ results_published: nextValue })
+      .eq('id', election.id);
+    if (error) setActionNotice('Erreur : ' + error.message);
+    else {
+      setActionNotice(nextValue ? 'Publication des résultats activée.' : 'Publication des résultats désactivée.');
+      await loadAdminData();
+    }
+  }
+
   async function changeElectionStatus(election, status) {
     setActionNotice('');
     const { error } = await supabase.from('elections').update({ status }).eq('id', election.id);
@@ -391,7 +408,10 @@ export default function App() {
                     })}
                   </div>;
                 })}
-                <div className="results-footnote">État de publication : {election.results_published ? 'publiés' : 'non publiés'} · Les résultats affichés ici sont réservés à l’administration.</div>
+                <div className="results-footnote">État de publication : <strong>{election.results_published ? 'publiés' : 'non publiés'}</strong> · Les résultats affichés ici sont réservés à l’administration.</div>
+                <div className="record-actions">
+                  <button onClick={() => toggleResultsPublication(election)}>{election.results_published ? 'Retirer la publication' : 'Publier les résultats'}</button>
+                </div>
               </article>;
             })}
           </div>}
